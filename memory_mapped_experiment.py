@@ -160,10 +160,14 @@ def _windows_counters():
                     ("PagefileUsage", ctypes.c_size_t),
                     ("PeakPagefileUsage", ctypes.c_size_t)]
 
+    k32 = _win_api()[1]
+    k32.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(PMC), wintypes.DWORD]
+    k32.K32GetProcessMemoryInfo.restype = wintypes.BOOL
     c = PMC()
     c.cb = ctypes.sizeof(c)
-    proc = ctypes.windll.kernel32.GetCurrentProcess()
-    if not ctypes.windll.psapi.GetProcessMemoryInfo(proc, ctypes.byref(c), c.cb):
+    # GetCurrentProcess() returns a pseudo-handle (-1); it must be passed as a
+    # pointer-sized HANDLE, otherwise the call fails on 64-bit Windows.
+    if not k32.K32GetProcessMemoryInfo(k32.GetCurrentProcess(), ctypes.byref(c), c.cb):
         return None
     return c
 
