@@ -1,0 +1,32 @@
+name: mmap vs read() on Linux, Windows, macOS
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  experiment:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run experiment
+        run: python memory_mapped_experiment.py
+
+      - name: Upload report
+        uses: actions/upload-artifact@v4
+        with:
+          name: report-${{ matrix.os }}
+          path: |
+            index.html
+            comparison_table.md
+            address_space.txt
+            experiment_results.csv

@@ -2,126 +2,350 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>mmap vs read()</title>
+<meta name="description" content="Memory-mapped file performance analysis: mmap() vs read()">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#f7f7f5;--card:#fff;--fg:#1d1d1f;--muted:#6b6b70;--line:#e3e3e0;
- --read:#d9822b;--mmap:#2b6fd9;--good:#1f8a4c;--bad:#c0392b}
-@media (prefers-color-scheme:dark){:root{--bg:#141416;--card:#1e1e21;--fg:#ececef;
- --muted:#9a9aa2;--line:#33333a;--read:#f0a15a;--mmap:#6aa1ff;--good:#4cc27e;--bad:#ff6b5e}}
+:root{
+  --bg:#f6f5f2;--bg2:#efede8;--card:#ffffff;--fg:#16161a;--muted:#6a6a73;--faint:#9a9aa3;--line:#e4e2dc;
+  --read:#e0782f;--read-soft:#fbe7d8;--mmap:#3b5bdb;--mmap-soft:#dfe5fb;--good:#1d8a52;--bad:#c2410c;
+  --hero1:#0f1220;--hero2:#1b2140;--hero-fg:#f2f3f8;--hero-muted:#a8adc6;--shadow:0 1px 2px rgba(0,0,0,.04),0 8px 24px rgba(20,20,40,.06);
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0d0e12;--bg2:#14161c;--card:#171920;--fg:#ececf1;--muted:#9a9cab;--faint:#6d7080;--line:#262934;
+  --read:#ff9a52;--read-soft:#3a2516;--mmap:#7c93ff;--mmap-soft:#1d2546;--good:#4ade80;--bad:#fb923c;
+  --hero1:#08090d;--hero2:#151a33;--shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.3)}}
+:root[data-theme="dark"]{
+  --bg:#0d0e12;--bg2:#14161c;--card:#171920;--fg:#ececf1;--muted:#9a9cab;--faint:#6d7080;--line:#262934;
+  --read:#ff9a52;--read-soft:#3a2516;--mmap:#7c93ff;--mmap-soft:#1d2546;--good:#4ade80;--bad:#fb923c;
+  --hero1:#08090d;--hero2:#151a33;--shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.3)}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,system-ui,sans-serif}
-main{max-width:1100px;margin:0 auto;padding:28px 16px 60px}
-h1{margin:0 0 4px;font-size:28px} h2{font-size:18px;margin:0 0 4px}
-.sub{color:var(--muted);margin:0 0 22px}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:22px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
-.big{font-size:30px;font-weight:700} .muted{color:var(--muted);font-size:13px}
-.tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
-.tabs button{border:1px solid var(--line);background:var(--card);color:var(--fg);
- padding:6px 12px;border-radius:999px;cursor:pointer;font:inherit;font-size:13px}
-.tabs button.on{background:var(--fg);color:var(--bg);border-color:var(--fg)}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;margin-bottom:22px}
-.legend{display:flex;gap:14px;font-size:13px;color:var(--muted);margin-bottom:10px}
-.dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
-svg{width:100%;height:auto;display:block} svg text{fill:var(--muted);font-size:11px}
-.wrap{overflow-x:auto} table{border-collapse:collapse;width:100%;font-size:13px}
-th,td{text-align:right;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
-th:nth-child(-n+3),td:nth-child(-n+3){text-align:left}
-th{color:var(--muted);font-weight:600}
-</style></head><body><main>
-<h1>Memory-mapped files vs read()</h1>
-<p class="sub" id="sub"></p>
-<div class="cards" id="cards"></div>
-<div class="legend"><span><i class="dot" style="background:var(--read)"></i>read() + buffer copy</span>
-<span><i class="dot" style="background:var(--mmap)"></i>mmap() zero-copy</span></div>
-<div class="tabs" id="tabs"></div>
-<div class="grid" id="charts"></div>
-<div class="card" id="hotcard" style="margin-bottom:22px"><h2>Test 2: time per pass over the hot region</h2>
-<p class="muted">Pass 1 is the cold pass (page faults); later passes are served from RAM.</p>
-<div id="hot"></div></div>
-<div class="card"><h2>All measurements</h2><div class="wrap"><table id="tbl"></table></div></div>
-</main><script>
-const R = [{"checksum": 511536, "syscalls": 2, "test": "sequential", "method": "read", "dataset": "small", "file_bytes": 1048576, "wall_s": 0.00017620799997075665, "cpu_user_s": 3.900000000000084e-05, "cpu_sys_s": 0.00014000000000000037, "minor_faults": 58, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19021824, "peak_rss_bytes": 19841024, "mode": "warm", "all_wall_s": [0.00017620799997075665], "throughput": 5675.111233121988, "throughput_unit": "MiB/s"}, {"checksum": 511536, "syscalls": 1, "test": "sequential", "method": "mmap", "dataset": "small", "file_bytes": 1048576, "wall_s": 0.004136749999929634, "cpu_user_s": 4.799999999999943e-05, "cpu_sys_s": 6.799999999999948e-05, "minor_faults": 64, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19038208, "peak_rss_bytes": 19955712, "mode": "warm", "all_wall_s": [0.004136749999929634], "throughput": 241.73566205765636, "throughput_unit": "MiB/s"}, {"checksum": 130940256, "syscalls": 257, "test": "sequential", "method": "read", "dataset": "medium", "file_bytes": 268435456, "wall_s": 0.15216037499999402, "cpu_user_s": 0.002542000000000001, "cpu_sys_s": 0.030559000000000003, "minor_faults": 58, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19021824, "peak_rss_bytes": 19841024, "mode": "warm", "all_wall_s": [0.15216037499999402], "throughput": 1682.4353909485965, "throughput_unit": "MiB/s"}, {"checksum": 130940256, "syscalls": 1, "test": "sequential", "method": "mmap", "dataset": "medium", "file_bytes": 268435456, "wall_s": 0.015268708999997216, "cpu_user_s": 0.007603000000000002, "cpu_sys_s": 0.00766, "minor_faults": 16384, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19070976, "peak_rss_bytes": 287375360, "mode": "warm", "all_wall_s": [0.015268708999997216], "throughput": 16766.315999607214, "throughput_unit": "MiB/s"}, {"checksum": 523763600, "syscalls": 1025, "test": "sequential", "method": "read", "dataset": "large", "file_bytes": 1073741824, "wall_s": 0.5131832499999973, "cpu_user_s": 0.009991, "cpu_sys_s": 0.11400199999999999, "minor_faults": 58, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19054592, "peak_rss_bytes": 19873792, "mode": "warm", "all_wall_s": [0.5131832499999973], "throughput": 1995.3885868254768, "throughput_unit": "MiB/s"}, {"checksum": 523763600, "syscalls": 1, "test": "sequential", "method": "mmap", "dataset": "large", "file_bytes": 1073741824, "wall_s": 0.06616241599999739, "cpu_user_s": 0.03043, "cpu_sys_s": 0.031390999999999995, "minor_faults": 65536, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 18972672, "peak_rss_bytes": 1092583424, "mode": "warm", "all_wall_s": [0.06616241599999739], "throughput": 15477.064803680089, "throughput_unit": "MiB/s"}, {"checksum": 127535, "syscalls": 10, "pass_times": [1.137499998549174e-05, 5.08300001911266e-06, 3.6670001009042608e-06, 2.957999981845205e-06, 2.8750000637955964e-06], "region_bytes": 52224, "test": "hot", "method": "read", "dataset": "small", "file_bytes": 1048576, "wall_s": 0.00010008300000663439, "cpu_user_s": 3.8999999999999105e-05, "cpu_sys_s": 6.299999999999969e-05, "minor_faults": 58, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19005440, "peak_rss_bytes": 19824640, "mode": "warm", "all_wall_s": [0.00010008300000663439], "throughput": 2488.16919440357, "throughput_unit": "MiB/s"}, {"checksum": 127535, "syscalls": 1, "pass_times": [7.0830000140631455e-06, 1.9579999843699625e-06, 1.0840000186362886e-06, 7.910000476840651e-07, 7.499999128413037e-07], "region_bytes": 52224, "test": "hot", "method": "mmap", "dataset": "small", "file_bytes": 1048576, "wall_s": 4.787499995018152e-05, "cpu_user_s": 2.3999999999999716e-05, "cpu_sys_s": 2.8000000000000247e-05, "minor_faults": 4, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19005440, "peak_rss_bytes": 19005440, "mode": "warm", "all_wall_s": [4.787499995018152e-05], "throughput": 5201.533947971437, "throughput_unit": "MiB/s"}, {"checksum": 32739375, "syscalls": 70, "pass_times": [0.0011443340000596436, 0.0008465829999977359, 0.0007266250000839136, 0.0007086670000262529, 0.0006640420000394442], "region_bytes": 13421568, "test": "hot", "method": "read", "dataset": "medium", "file_bytes": 268435456, "wall_s": 0.0041986669999687365, "cpu_user_s": 0.0006260000000000016, "cpu_sys_s": 0.0035779999999999996, "minor_faults": 58, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19202048, "peak_rss_bytes": 20021248, "mode": "warm", "all_wall_s": [0.0041986669999687365], "throughput": 15242.700466118542, "throughput_unit": "MiB/s"}, {"checksum": 32739375, "syscalls": 1, "pass_times": [0.000748625000028369, 0.00012641699993309885, 0.00012004100005924556, 0.00013458400007948512, 0.00011479199997666001], "region_bytes": 13421568, "test": "hot", "method": "mmap", "dataset": "medium", "file_bytes": 268435456, "wall_s": 0.0013248750000229848, "cpu_user_s": 0.0009160000000000001, "cpu_sys_s": 0.0004109999999999999, "minor_faults": 820, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 18989056, "peak_rss_bytes": 32292864, "mode": "warm", "all_wall_s": [0.0013248750000229848], "throughput": 48305.70690547388, "throughput_unit": "MiB/s"}, {"checksum": 130937810, "syscalls": 265, "pass_times": [0.003959207999969294, 0.0034719579999773487, 0.0036452499999768406, 0.0036103749999938373, 0.004267707999929371], "region_bytes": 53686272, "test": "hot", "method": "read", "dataset": "large", "file_bytes": 1073741824, "wall_s": 0.019062290999954712, "cpu_user_s": 0.002481999999999998, "cpu_sys_s": 0.016485999999999997, "minor_faults": 58, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19005440, "peak_rss_bytes": 19824640, "mode": "warm", "all_wall_s": [0.019062290999954712], "throughput": 13429.450518335294, "throughput_unit": "MiB/s"}, {"checksum": 130937810, "syscalls": 1, "pass_times": [0.002966457999946215, 0.0008140410000123666, 0.0007083340000235694, 0.0006254999999555366, 0.0005842909999955737], "region_bytes": 53686272, "test": "hot", "method": "mmap", "dataset": "large", "file_bytes": 1073741824, "wall_s": 0.005998624999961066, "cpu_user_s": 0.004276000000000002, "cpu_sys_s": 0.0017239999999999998, "minor_faults": 3277, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19005440, "peak_rss_bytes": 72564736, "mode": "warm", "all_wall_s": [0.005998624999961066], "throughput": 42675.79549507787, "throughput_unit": "MiB/s"}, {"checksum": 50027672, "syscalls": 200000, "lookups": 100000, "test": "sparse", "method": "read", "dataset": "small", "file_bytes": 1048576, "wall_s": 0.0982189159999507, "cpu_user_s": 0.049782999999999994, "cpu_sys_s": 0.048390999999999997, "minor_faults": 245, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19021824, "peak_rss_bytes": 22904832, "mode": "warm", "all_wall_s": [0.0982189159999507], "throughput": 1018133.818541127, "throughput_unit": "lookups/s"}, {"checksum": 50027672, "syscalls": 1, "lookups": 100000, "test": "sparse", "method": "mmap", "dataset": "small", "file_bytes": 1048576, "wall_s": 0.02308416699997906, "cpu_user_s": 0.022722, "cpu_sys_s": 0.00036500000000000074, "minor_faults": 310, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19005440, "peak_rss_bytes": 23953408, "mode": "warm", "all_wall_s": [0.02308416699997906], "throughput": 4331973.512411806, "throughput_unit": "lookups/s"}, {"checksum": 50186246, "syscalls": 200000, "lookups": 100000, "test": "sparse", "method": "read", "dataset": "medium", "file_bytes": 268435456, "wall_s": 0.10695175000000745, "cpu_user_s": 0.048468, "cpu_sys_s": 0.058456, "minor_faults": 246, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19038208, "peak_rss_bytes": 22937600, "mode": "warm", "all_wall_s": [0.10695175000000745], "throughput": 935001.0635636447, "throughput_unit": "lookups/s"}, {"checksum": 50186246, "syscalls": 1, "lookups": 100000, "test": "sparse", "method": "mmap", "dataset": "medium", "file_bytes": 268435456, "wall_s": 0.04540250000002288, "cpu_user_s": 0.03321, "cpu_sys_s": 0.008758, "minor_faults": 16589, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19054592, "peak_rss_bytes": 290717696, "mode": "warm", "all_wall_s": [0.04540250000002288], "throughput": 2202521.887560148, "throughput_unit": "lookups/s"}, {"checksum": 49972857, "syscalls": 200000, "lookups": 100000, "test": "sparse", "method": "read", "dataset": "large", "file_bytes": 1073741824, "wall_s": 0.11184529199999815, "cpu_user_s": 0.048445, "cpu_sys_s": 0.063279, "minor_faults": 246, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19021824, "peak_rss_bytes": 22921216, "mode": "warm", "all_wall_s": [0.11184529199999815], "throughput": 894092.1715328138, "throughput_unit": "lookups/s"}, {"checksum": 49972857, "syscalls": 1, "lookups": 100000, "test": "sparse", "method": "mmap", "dataset": "large", "file_bytes": 1073741824, "wall_s": 0.07104141700006039, "cpu_user_s": 0.037899, "cpu_sys_s": 0.029870999999999998, "minor_faults": 51564, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19070976, "peak_rss_bytes": 863764480, "mode": "warm", "all_wall_s": [0.07104141700006039], "throughput": 1407629.580360355, "throughput_unit": "lookups/s"}];
-const TESTS = {sequential:"Test 1: sequential scan", hot:"Test 2: repeated hot region", sparse:"Test 3: sparse random lookups"};
-const METRICS = {
-  wall_s:{label:"Time", fmt:v=>v<1?(v*1000).toFixed(1)+" ms":v.toFixed(2)+" s", better:"lower"},
-  throughput:{label:"Throughput", fmt:(v,r)=>fmtN(v)+" "+r.throughput_unit, better:"higher"},
-  minor_faults:{label:"Minor page faults", fmt:v=>fmtN(v), better:"lower"},
-  major_faults:{label:"Major page faults", fmt:v=>fmtN(v), better:"lower"},
-  syscalls:{label:"System calls", fmt:v=>fmtN(v), better:"lower", log:true},
-  rss:{label:"Peak RSS (extra)", fmt:v=>fmtB(v), better:"lower"},
-  cpu_sys_s:{label:"Kernel CPU time", fmt:v=>(v*1000).toFixed(1)+" ms", better:"lower"},
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 Inter,-apple-system,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace}
+.wrap{max-width:1120px;margin:0 auto;padding:0 16px}
+a{color:inherit}
+
+/* nav */
+nav{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:22px;height:56px;overflow-x:auto;white-space:nowrap}
+nav .brand{font-weight:800;letter-spacing:-.02em;display:flex;align-items:center;gap:8px}
+nav .brand i{width:10px;height:10px;border-radius:3px;background:linear-gradient(135deg,var(--read),var(--mmap))}
+nav a{text-decoration:none;color:var(--muted);font-size:14px;font-weight:500}
+nav a:hover{color:var(--fg)}
+nav .sp{flex:1}
+#theme{border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:8px;padding:5px 10px;cursor:pointer;font:inherit;font-size:13px}
+
+/* hero */
+.hero{background:radial-gradient(1200px 500px at 80% -10%,#3b5bdb55,transparent 60%),radial-gradient(900px 400px at 0% 120%,#e0782f40,transparent 60%),linear-gradient(160deg,var(--hero1),var(--hero2));color:var(--hero-fg);padding:72px 0 64px;position:relative;overflow:hidden}
+.hero:after{content:"";position:absolute;inset:0;background-image:linear-gradient(#ffffff08 1px,transparent 1px),linear-gradient(90deg,#ffffff08 1px,transparent 1px);background-size:32px 32px;mask-image:linear-gradient(to bottom,#000,transparent 85%);pointer-events:none}
+.hero .wrap{position:relative;z-index:1}
+.eyebrow{display:inline-flex;gap:8px;align-items:center;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--hero-muted);border:1px solid #ffffff22;border-radius:999px;padding:5px 12px}
+.hero h1{font-size:clamp(34px,6vw,64px);line-height:1.05;letter-spacing:-.035em;margin:18px 0 14px;font-weight:800}
+.hero h1 .r{color:#ff9a52}.hero h1 .m{color:#8ea2ff}
+.hero p.lead{max-width:680px;color:var(--hero-muted);font-size:17px;margin:0 0 26px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{font-size:12.5px;padding:5px 11px;border-radius:8px;background:#ffffff12;border:1px solid #ffffff1c;color:#dfe2f0}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-top:40px}
+.stat{background:#ffffff0d;border:1px solid #ffffff1a;border-radius:14px;padding:18px 18px 16px}
+.stat .v{font-size:38px;font-weight:800;letter-spacing:-.03em;line-height:1.1}
+.stat .k{color:var(--hero-muted);font-size:13px;margin-top:4px}
+
+/* sections */
+section{padding:56px 0 8px}
+.sec-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+.sec-head .n{font-size:12px;font-weight:700;letter-spacing:.14em;color:var(--mmap);text-transform:uppercase}
+h2{font-size:clamp(24px,3.4vw,32px);letter-spacing:-.025em;margin:4px 0 6px;line-height:1.15}
+.desc{color:var(--muted);max-width:720px;margin:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;box-shadow:var(--shadow)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:16px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:12px;height:12px;border-radius:4px;display:inline-block}
+.seg{display:inline-flex;flex-wrap:wrap;gap:4px;background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:4px}
+.seg button{border:0;background:transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:500;padding:6px 12px;border-radius:7px;cursor:pointer}
+.seg button.on{background:var(--card);color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:18px}
+
+/* bars */
+.case{display:grid;grid-template-columns:130px 1fr 74px;gap:14px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.case:first-child{border-top:0}
+.case .name{font-weight:600;font-size:14px}
+.case .name small{display:block;color:var(--faint);font-weight:400;font-size:12px}
+.bars{display:flex;flex-direction:column;gap:6px}
+.bar{display:flex;align-items:center;gap:8px;font-size:12.5px}
+.bar .t{height:16px;border-radius:5px;min-width:3px;transition:width .5s cubic-bezier(.2,.8,.2,1)}
+.bar .lbl{color:var(--muted);white-space:nowrap}
+.pill{font-size:12.5px;font-weight:700;text-align:center;padding:4px 8px;border-radius:999px}
+.pill.win{background:color-mix(in srgb,var(--good) 15%,transparent);color:var(--good)}
+.pill.lose{background:color-mix(in srgb,var(--bad) 15%,transparent);color:var(--bad)}
+.pill.tie{background:var(--bg2);color:var(--muted)}
+
+/* svg charts */
+svg{display:block;width:100%;height:auto}
+svg text{fill:var(--muted);font-size:11px;font-family:Inter,system-ui,sans-serif}
+.note{color:var(--muted);font-size:13px;margin:10px 0 0}
+
+/* address space */
+.as{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px}
+@media(max-width:860px){.as{grid-template-columns:1fr}}
+.mem{display:flex;flex-direction:column;gap:0}
+.addr{font-size:11.5px;color:var(--faint);letter-spacing:.06em;text-transform:uppercase;font-weight:600;padding:4px 0}
+.blk{border:1.5px solid var(--line);border-radius:12px;padding:14px 16px;margin:6px 0;background:var(--bg2);position:relative}
+.blk .h{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-weight:600;font-size:14px}
+.blk .r{font-size:11.5px;color:var(--muted)}
+.blk .s{font-size:12.5px;color:var(--muted);margin-top:4px}
+.blk.mapped{border-color:var(--mmap);background:var(--mmap-soft)}
+.blk.stack{border-style:dashed}
+.res{height:12px;border-radius:999px;background:repeating-linear-gradient(45deg,transparent 0 5px,color-mix(in srgb,var(--mmap) 22%,transparent) 5px 7px);border:1px solid color-mix(in srgb,var(--mmap) 45%,transparent);margin-top:10px;overflow:hidden}
+.res i{display:block;height:100%;background:var(--mmap)}
+.gap{text-align:center;color:var(--faint);font-size:16px;line-height:1}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13.5px}
+.kv b{font-weight:600}
+
+/* table */
+.tablewrap{overflow-x:auto;border-radius:12px;border:1px solid var(--line)}
+table{border-collapse:collapse;width:100%;font-size:13.5px;background:var(--card)}
+th,td{padding:10px 12px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
+th{background:var(--bg2);color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.05em;position:sticky;top:0}
+td:nth-child(-n+2),th:nth-child(-n+2){text-align:left}
+tr:last-child td{border-bottom:0}
+tbody tr:hover td{background:var(--bg2)}
+.badge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700}
+.badge.mmap{background:var(--mmap-soft);color:var(--mmap)}.badge.read{background:var(--read-soft);color:var(--read)}.badge.tie{background:var(--bg2);color:var(--muted)}
+.ok{color:var(--good);font-weight:700}
+
+/* conclusions */
+.concl{display:grid;gap:10px;counter-reset:c}
+.concl div{display:flex;gap:14px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.concl div:before{counter-increment:c;content:counter(c);flex:none;width:26px;height:26px;border-radius:8px;background:linear-gradient(135deg,var(--read),var(--mmap));color:#fff;font-weight:700;font-size:13px;display:grid;place-items:center}
+pre{background:var(--hero1);color:#dfe2f0;border-radius:12px;padding:16px;overflow-x:auto;font-size:13px;margin:0}
+footer{padding:48px 0 60px;color:var(--faint);font-size:13px;text-align:center}
+@media(max-width:560px){.case{grid-template-columns:1fr 64px}.case .name{grid-column:1/-1}.hero{padding:52px 0 44px}}
+</style></head>
+<body>
+<nav><div class="wrap">
+  <div class="brand"><i></i>mmap&nbsp;vs&nbsp;read()</div>
+  <a href="#bench">Benchmark</a><a href="#hot">Hot region</a><a href="#lazy">Lazy loading</a>
+  <a href="#layout">Address space</a><a href="#table">Comparison</a><a href="#method">Method</a>
+  <span class="sp"></span><button id="theme" aria-label="Toggle theme">◐ Theme</button>
+</div></nav>
+
+<header class="hero"><div class="wrap">
+  <span class="eyebrow">Operating Systems · Performance Analysis</span>
+  <h1>Memory-mapped files<br>vs <span class="r">read()</span> &amp; <span class="m">mmap()</span></h1>
+  <p class="lead">Conventional I/O copies every byte from the kernel's page cache into a user-space buffer, one system call at a time.
+  Memory mapping hands the file to the virtual memory manager and lets the program read it like an array. We measured both on identical data.</p>
+  <div class="chips" id="chips"></div>
+  <div class="stats" id="stats"></div>
+</div></header>
+
+<main class="wrap">
+
+<section id="bench">
+  <div class="sec-head"><div><div class="n">01 · Benchmark</div><h2>Three access patterns, two methods</h2>
+  <p class="desc">Each bar is the median of several runs, every run in a fresh process. Speed-up = read() time ÷ mmap() time.</p></div>
+  <div class="legend"><span><i class="sw" style="background:var(--read)"></i>read() + buffer copy</span><span><i class="sw" style="background:var(--mmap)"></i>mmap() zero-copy</span></div></div>
+  <div class="card">
+    <div class="controls"><div class="seg" id="sizeSeg"></div><div class="seg" id="metricSeg"></div></div>
+    <div id="cases"></div>
+    <p class="note" id="metricNote"></p>
+  </div>
+</section>
+
+<section id="hot">
+  <div class="sec-head"><div><div class="n">02 · Hot region</div><h2>Cold first pass, warm afterwards</h2>
+  <p class="desc">The same 5% of the file is scanned 10 times. Pass 1 has to fault pages in; later passes are served straight from RAM.
+  mmap() reads the page cache directly, read() still copies every pass.</p></div></div>
+  <div class="grid2">
+    <div class="card"><div id="hotChart"></div><p class="note" id="hotNote"></p></div>
+    <div class="card"><div id="hotBars"></div></div>
+  </div>
+</section>
+
+<section id="lazy">
+  <div class="sec-head"><div><div class="n">03 · Lazy loading</div><h2>Virtual size jumps, resident memory follows</h2>
+  <p class="desc">Right after <span class="mono">mmap()</span> the whole file is reserved in the address space (VSZ), but almost nothing is in RAM (RSS).
+  Pages become resident only when they are touched — each first touch is a page fault.</p></div>
+  <div class="legend"><span><i class="sw" style="background:var(--mmap-soft);border:1px solid var(--mmap)"></i>VSZ growth</span><span><i class="sw" style="background:var(--mmap)"></i>RSS growth</span></div></div>
+  <div class="card"><div id="lazyChart"></div><p class="note" id="lazyNote"></p></div>
+</section>
+
+<section id="layout">
+  <div class="sec-head"><div><div class="n">04 · Address space</div><h2>Where the mapped file lives</h2>
+  <p class="desc">The real memory map of the test process, read from the operating system, with the file mapped and 10% of it touched.
+  The striped part of the mapped region is reserved but not yet loaded.</p></div></div>
+  <div class="as">
+    <div class="card"><div class="mem" id="mem"></div></div>
+    <div class="card" id="memSide"></div>
+  </div>
+</section>
+
+<section id="table">
+  <div class="sec-head"><div><div class="n">05 · Results</div><h2>Final comparison table</h2>
+  <p class="desc">Every test case, side by side. The winner is the method more than 5% faster.</p></div></div>
+  <div class="tablewrap"><table id="tbl"></table></div>
+  <h2 style="font-size:22px;margin:34px 0 14px">Conclusions</h2>
+  <div class="concl" id="concl"></div>
+</section>
+
+<section id="method">
+  <div class="sec-head"><div><div class="n">06 · Method</div><h2>How it was measured</h2></div></div>
+  <div class="grid2">
+    <div class="card"><div class="kv" id="method-kv"></div></div>
+    <div class="card"><p class="desc" style="margin-bottom:12px">Reproduce on your machine (Python 3.9+, no packages):</p>
+<pre class="mono">python memory_mapped_experiment.py          # ~10 s
+python memory_mapped_experiment.py --full   # 1 MB, 1 GB, 4 GB
+python memory_mapped_experiment.py --cold   # empty page cache first</pre>
+    <p class="note">--cold empties the OS page cache before every run (sudo), so the first access must go to disk and major page faults appear.</p></div>
+  </div>
+</section>
+</main>
+<footer>Memory-Mapped File Performance Analysis · generated <span id="gen"></span></footer>
+
+<script>
+const D = {"meta": {"system": "Darwin 25.4.0", "machine": "arm64", "python": "3.14.3", "mode": "warm", "repeat": 3, "sizes": [1, 16, 64], "date": "28 Nov 2026, 21:25"}, "rows": [{"file_MB": 1, "pattern": "sequential", "density_percent": "", "method": "read", "startup_ms": 0.174, "elapsed_s": 0.0002, "throughput_MBps": 4951.5, "minor_faults": 65, "major_faults": 0, "rss_before_MB": 27.59, "rss_during_MB": 28.67, "rss_growth_MB": 1.08, "vsz_growth_MB": 0.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 2, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 511536, "mode": "warm"}, {"file_MB": 1, "pattern": "sequential", "density_percent": "", "method": "mmap", "startup_ms": 0.033, "elapsed_s": 0.00012, "throughput_MBps": 8599.1, "minor_faults": 64, "major_faults": 0, "rss_before_MB": 27.77, "rss_during_MB": 28.83, "rss_growth_MB": 1.06, "vsz_growth_MB": 1.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 1, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 511536, "mode": "warm"}, {"file_MB": 1, "pattern": "hot-region", "density_percent": "", "method": "read", "startup_ms": 0.094, "elapsed_s": 0.00014, "throughput_MBps": 3545.9, "minor_faults": 65, "major_faults": 0, "rss_before_MB": 27.61, "rss_during_MB": 28.69, "rss_growth_MB": 1.08, "vsz_growth_MB": 0.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 20, "hot_cold_pass_ms": 0.01, "hot_warm_pass_ms": 0.0, "pass_times_ms": [0.013, 0.005, 0.004, 0.003, 0.003, 0.003, 0.003, 0.003, 0.003, 0.003], "checksum": 255070, "mode": "warm"}, {"file_MB": 1, "pattern": "hot-region", "density_percent": "", "method": "mmap", "startup_ms": 0.045, "elapsed_s": 9e-05, "throughput_MBps": 5480.6, "minor_faults": 4, "major_faults": 0, "rss_before_MB": 27.55, "rss_during_MB": 27.67, "rss_growth_MB": 0.12, "vsz_growth_MB": 1.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 1, "hot_cold_pass_ms": 0.01, "hot_warm_pass_ms": 0.0, "pass_times_ms": [0.013, 0.004, 0.002, 0.001, 0.001, 0.001, 0.001, 0.001, 0.001, 0.001], "checksum": 255070, "mode": "warm"}, {"file_MB": 1, "pattern": "sparse", "density_percent": 1, "method": "read", "startup_ms": 0.02, "elapsed_s": 6e-05, "throughput_MBps": 124.5, "minor_faults": 0, "major_faults": 0, "rss_before_MB": 27.7, "rss_during_MB": 27.77, "rss_growth_MB": 0.06, "vsz_growth_MB": 0.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 4, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 3276, "mode": "warm"}, {"file_MB": 1, "pattern": "sparse", "density_percent": 1, "method": "mmap", "startup_ms": 0.044, "elapsed_s": 9e-05, "throughput_MBps": 85.2, "minor_faults": 2, "major_faults": 0, "rss_before_MB": 27.53, "rss_during_MB": 27.62, "rss_growth_MB": 0.09, "vsz_growth_MB": 1.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 1, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 3276, "mode": "warm"}, {"file_MB": 1, "pattern": "sparse", "density_percent": 10, "method": "read", "startup_ms": 0.021, "elapsed_s": 0.00011, "throughput_MBps": 881.4, "minor_faults": 0, "major_faults": 0, "rss_before_MB": 27.69, "rss_during_MB": 27.75, "rss_growth_MB": 0.06, "vsz_growth_MB": 0.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 50, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 47894, "mode": "warm"}, {"file_MB": 1, "pattern": "sparse", "density_percent": 10, "method": "mmap", "startup_ms": 0.038, "elapsed_s": 0.00012, "throughput_MBps": 801.8, "minor_faults": 19, "major_faults": 0, "rss_before_MB": 27.75, "rss_during_MB": 28.11, "rss_growth_MB": 0.36, "vsz_growth_MB": 1.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 1, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 47894, "mode": "warm"}, {"file_MB": 1, "pattern": "sparse", "density_percent": 50, "method": "read", "startup_ms": 0.02, "elapsed_s": 0.00029, "throughput_MBps": 1704.5, "minor_faults": 0, "major_faults": 0, "rss_before_MB": 27.55, "rss_during_MB": 27.61, "rss_growth_MB": 0.06, "vsz_growth_MB": 0.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 256, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 248704, "mode": "warm"}, {"file_MB": 1, "pattern": "sparse", "density_percent": 50, "method": "mmap", "startup_ms": 0.031, "elapsed_s": 0.00019, "throughput_MBps": 2629.8, "minor_faults": 59, "major_faults": 0, "rss_before_MB": 27.56, "rss_during_MB": 28.55, "rss_growth_MB": 0.98, "vsz_growth_MB": 1.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 1, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 248704, "mode": "warm"}, {"file_MB": 16, "pattern": "sequential", "density_percent": "", "method": "read", "startup_ms": 0.211, "elapsed_s": 0.00156, "throughput_MBps": 10282.8, "minor_faults": 65, "major_faults": 0, "rss_before_MB": 27.66, "rss_during_MB": 28.73, "rss_growth_MB": 1.08, "vsz_growth_MB": 0.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 17, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 8183896, "mode": "warm"}, {"file_MB": 16, "pattern": "sequential", "density_percent": "", "method": "mmap", "startup_ms": 0.038, "elapsed_s": 0.00107, "throughput_MBps": 14920.2, "minor_faults": 1024, "major_faults": 0, "rss_before_MB": 27.64, "rss_during_MB": 43.7, "rss_growth_MB": 16.06, "vsz_growth_MB": 16.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 1, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 8183896, "mode": "warm"}, {"file_MB": 16, "pattern": "hot-region", "density_percent": "", "method": "read", "startup_ms": 0.153, "elapsed_s": 0.00049, "throughput_MBps": 16411.9, "minor_faults": 65, "major_faults": 0, "rss_before_MB": 27.59, "rss_during_MB": 28.67, "rss_growth_MB": 1.08, "vsz_growth_MB": 0.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 20, "hot_cold_pass_ms": 0.08, "hot_warm_pass_ms": 0.03, "pass_times_ms": [0.076, 0.044, 0.038, 0.036, 0.034, 0.033, 0.032, 0.031, 0.03, 0.03], "checksum": 4086590, "mode": "warm"}, {"file_MB": 16, "pattern": "hot-region", "density_percent": "", "method": "mmap", "startup_ms": 0.037, "elapsed_s": 0.00019, "throughput_MBps": 42392.4, "minor_faults": 52, "major_faults": 0, "rss_before_MB": 27.55, "rss_during_MB": 28.42, "rss_growth_MB": 0.88, "vsz_growth_MB": 16.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 1, "hot_cold_pass_ms": 0.06, "hot_warm_pass_ms": 0.01, "pass_times_ms": [0.061, 0.009, 0.008, 0.007, 0.007, 0.007, 0.007, 0.007, 0.007, 0.007], "checksum": 4086590, "mode": "warm"}, {"file_MB": 16, "pattern": "sparse", "density_percent": 1, "method": "read", "startup_ms": 0.021, "elapsed_s": 0.00015, "throughput_MBps": 1076.0, "minor_faults": 0, "major_faults": 0, "rss_before_MB": 27.59, "rss_during_MB": 27.66, "rss_growth_MB": 0.06, "vsz_growth_MB": 0.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 80, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 80064, "mode": "warm"}, {"file_MB": 16, "pattern": "sparse", "density_percent": 1, "method": "mmap", "startup_ms": 1.563, "elapsed_s": 0.00171, "throughput_MBps": 91.6, "minor_faults": 38, "major_faults": 0, "rss_before_MB": 27.59, "rss_during_MB": 28.25, "rss_growth_MB": 0.66, "vsz_growth_MB": 16.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 1, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 80064, "mode": "warm"}, {"file_MB": 16, "pattern": "sparse", "density_percent": 10, "method": "read", "startup_ms": 0.021, "elapsed_s": 0.00082, "throughput_MBps": 1946.3, "minor_faults": 8, "major_faults": 0, "rss_before_MB": 27.55, "rss_during_MB": 27.73, "rss_growth_MB": 0.19, "vsz_growth_MB": 0.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 818, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 815454, "mode": "warm"}, {"file_MB": 16, "pattern": "sparse", "density_percent": 10, "method": "mmap", "startup_ms": 0.035, "elapsed_s": 0.00066, "throughput_MBps": 2437.2, "minor_faults": 349, "major_faults": 0, "rss_before_MB": 27.66, "rss_during_MB": 33.17, "rss_growth_MB": 5.52, "vsz_growth_MB": 16.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 1, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 815454, "mode": "warm"}, {"file_MB": 16, "pattern": "sparse", "density_percent": 50, "method": "read", "startup_ms": 0.019, "elapsed_s": 0.0037, "throughput_MBps": 2162.8, "minor_faults": 9, "major_faults": 0, "rss_before_MB": 27.55, "rss_during_MB": 27.75, "rss_growth_MB": 0.2, "vsz_growth_MB": 0.16, "cpu_user_ms": 10.0, "cpu_kernel_ms": 10.0, "syscalls": 4096, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 4099992, "mode": "warm"}, {"file_MB": 16, "pattern": "sparse", "density_percent": 50, "method": "mmap", "startup_ms": 0.034, "elapsed_s": 0.00213, "throughput_MBps": 3754.7, "minor_faults": 970, "major_faults": 0, "rss_before_MB": 27.69, "rss_during_MB": 42.91, "rss_growth_MB": 15.22, "vsz_growth_MB": 16.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 1, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 4099992, "mode": "warm"}, {"file_MB": 64, "pattern": "sequential", "density_percent": "", "method": "read", "startup_ms": 0.179, "elapsed_s": 0.0051, "throughput_MBps": 12547.1, "minor_faults": 65, "major_faults": 0, "rss_before_MB": 27.56, "rss_during_MB": 28.64, "rss_growth_MB": 1.08, "vsz_growth_MB": 0.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 10.0, "syscalls": 65, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 32734680, "mode": "warm"}, {"file_MB": 64, "pattern": "sequential", "density_percent": "", "method": "mmap", "startup_ms": 0.033, "elapsed_s": 0.00449, "throughput_MBps": 14268.1, "minor_faults": 4096, "major_faults": 0, "rss_before_MB": 27.55, "rss_during_MB": 91.61, "rss_growth_MB": 64.06, "vsz_growth_MB": 64.16, "cpu_user_ms": 10.0, "cpu_kernel_ms": 10.0, "syscalls": 1, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 32734680, "mode": "warm"}, {"file_MB": 64, "pattern": "hot-region", "density_percent": "", "method": "read", "startup_ms": 0.163, "elapsed_s": 0.00169, "throughput_MBps": 18971.5, "minor_faults": 65, "major_faults": 0, "rss_before_MB": 27.59, "rss_during_MB": 28.67, "rss_growth_MB": 1.08, "vsz_growth_MB": 0.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 50, "hot_cold_pass_ms": 0.31, "hot_warm_pass_ms": 0.14, "pass_times_ms": [0.312, 0.199, 0.169, 0.154, 0.142, 0.133, 0.127, 0.122, 0.119, 0.117], "checksum": 16360980, "mode": "warm"}, {"file_MB": 64, "pattern": "hot-region", "density_percent": "", "method": "mmap", "startup_ms": 0.039, "elapsed_s": 0.00058, "throughput_MBps": 55554.0, "minor_faults": 205, "major_faults": 0, "rss_before_MB": 27.56, "rss_during_MB": 30.83, "rss_growth_MB": 3.27, "vsz_growth_MB": 64.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 1, "hot_cold_pass_ms": 0.23, "hot_warm_pass_ms": 0.03, "pass_times_ms": [0.226, 0.033, 0.031, 0.029, 0.029, 0.029, 0.029, 0.029, 0.029, 0.029], "checksum": 16360980, "mode": "warm"}, {"file_MB": 64, "pattern": "sparse", "density_percent": 1, "method": "read", "startup_ms": 0.022, "elapsed_s": 0.00038, "throughput_MBps": 1679.1, "minor_faults": 0, "major_faults": 0, "rss_before_MB": 27.59, "rss_during_MB": 27.66, "rss_growth_MB": 0.06, "vsz_growth_MB": 0.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 326, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 322082, "mode": "warm"}, {"file_MB": 64, "pattern": "sparse", "density_percent": 1, "method": "mmap", "startup_ms": 1.755, "elapsed_s": 0.00215, "throughput_MBps": 296.8, "minor_faults": 161, "major_faults": 0, "rss_before_MB": 27.75, "rss_during_MB": 30.33, "rss_growth_MB": 2.58, "vsz_growth_MB": 64.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 1, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 322082, "mode": "warm"}, {"file_MB": 64, "pattern": "sparse", "density_percent": 10, "method": "read", "startup_ms": 0.02, "elapsed_s": 0.00318, "throughput_MBps": 2009.7, "minor_faults": 35, "major_faults": 0, "rss_before_MB": 27.52, "rss_during_MB": 28.12, "rss_growth_MB": 0.61, "vsz_growth_MB": 1.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 0.0, "syscalls": 3276, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 3281180, "mode": "warm"}, {"file_MB": 64, "pattern": "sparse", "density_percent": 10, "method": "mmap", "startup_ms": 0.035, "elapsed_s": 0.00261, "throughput_MBps": 2452.1, "minor_faults": 1462, "major_faults": 0, "rss_before_MB": 27.56, "rss_during_MB": 50.47, "rss_growth_MB": 22.91, "vsz_growth_MB": 65.16, "cpu_user_ms": 0.0, "cpu_kernel_ms": 10.0, "syscalls": 1, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 3281180, "mode": "warm"}, {"file_MB": 64, "pattern": "sparse", "density_percent": 50, "method": "read", "startup_ms": 0.024, "elapsed_s": 0.01452, "throughput_MBps": 2204.1, "minor_faults": 34, "major_faults": 0, "rss_before_MB": 27.59, "rss_during_MB": 28.19, "rss_growth_MB": 0.59, "vsz_growth_MB": 1.16, "cpu_user_ms": 10.0, "cpu_kernel_ms": 10.0, "syscalls": 16384, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 16352488, "mode": "warm"}, {"file_MB": 64, "pattern": "sparse", "density_percent": 50, "method": "mmap", "startup_ms": 1.669, "elapsed_s": 0.01027, "throughput_MBps": 3116.8, "minor_faults": 3896, "major_faults": 0, "rss_before_MB": 27.58, "rss_during_MB": 88.52, "rss_growth_MB": 60.94, "vsz_growth_MB": 65.16, "cpu_user_ms": 10.0, "cpu_kernel_ms": 10.0, "syscalls": 1, "hot_cold_pass_ms": "", "hot_warm_pass_ms": "", "pass_times_ms": "", "checksum": 16352488, "mode": "warm"}], "table": [{"file_MB": 1, "test": "sequential", "read_ms": 0.2, "mmap_ms": 0.12, "speedup": 1.67, "winner": "mmap", "read_syscalls": 2, "mmap_syscalls": 1, "read_faults": 65, "mmap_faults": 64, "read_rss_MB": 1.08, "mmap_rss_MB": 1.06, "checksum_ok": true}, {"file_MB": 1, "test": "hot-region", "read_ms": 0.14, "mmap_ms": 0.09, "speedup": 1.56, "winner": "mmap", "read_syscalls": 20, "mmap_syscalls": 1, "read_faults": 65, "mmap_faults": 4, "read_rss_MB": 1.08, "mmap_rss_MB": 0.12, "checksum_ok": true}, {"file_MB": 1, "test": "sparse 1%", "read_ms": 0.06, "mmap_ms": 0.09, "speedup": 0.67, "winner": "read", "read_syscalls": 4, "mmap_syscalls": 1, "read_faults": 0, "mmap_faults": 2, "read_rss_MB": 0.06, "mmap_rss_MB": 0.09, "checksum_ok": true}, {"file_MB": 1, "test": "sparse 10%", "read_ms": 0.11, "mmap_ms": 0.12, "speedup": 0.92, "winner": "read", "read_syscalls": 50, "mmap_syscalls": 1, "read_faults": 0, "mmap_faults": 19, "read_rss_MB": 0.06, "mmap_rss_MB": 0.36, "checksum_ok": true}, {"file_MB": 1, "test": "sparse 50%", "read_ms": 0.29, "mmap_ms": 0.19, "speedup": 1.53, "winner": "mmap", "read_syscalls": 256, "mmap_syscalls": 1, "read_faults": 0, "mmap_faults": 59, "read_rss_MB": 0.06, "mmap_rss_MB": 0.98, "checksum_ok": true}, {"file_MB": 16, "test": "sequential", "read_ms": 1.56, "mmap_ms": 1.07, "speedup": 1.46, "winner": "mmap", "read_syscalls": 17, "mmap_syscalls": 1, "read_faults": 65, "mmap_faults": 1024, "read_rss_MB": 1.08, "mmap_rss_MB": 16.06, "checksum_ok": true}, {"file_MB": 16, "test": "hot-region", "read_ms": 0.49, "mmap_ms": 0.19, "speedup": 2.58, "winner": "mmap", "read_syscalls": 20, "mmap_syscalls": 1, "read_faults": 65, "mmap_faults": 52, "read_rss_MB": 1.08, "mmap_rss_MB": 0.88, "checksum_ok": true}, {"file_MB": 16, "test": "sparse 1%", "read_ms": 0.15, "mmap_ms": 1.71, "speedup": 0.09, "winner": "read", "read_syscalls": 80, "mmap_syscalls": 1, "read_faults": 0, "mmap_faults": 38, "read_rss_MB": 0.06, "mmap_rss_MB": 0.66, "checksum_ok": true}, {"file_MB": 16, "test": "sparse 10%", "read_ms": 0.82, "mmap_ms": 0.66, "speedup": 1.24, "winner": "mmap", "read_syscalls": 818, "mmap_syscalls": 1, "read_faults": 8, "mmap_faults": 349, "read_rss_MB": 0.19, "mmap_rss_MB": 5.52, "checksum_ok": true}, {"file_MB": 16, "test": "sparse 50%", "read_ms": 3.7, "mmap_ms": 2.13, "speedup": 1.74, "winner": "mmap", "read_syscalls": 4096, "mmap_syscalls": 1, "read_faults": 9, "mmap_faults": 970, "read_rss_MB": 0.2, "mmap_rss_MB": 15.22, "checksum_ok": true}, {"file_MB": 64, "test": "sequential", "read_ms": 5.1, "mmap_ms": 4.49, "speedup": 1.14, "winner": "mmap", "read_syscalls": 65, "mmap_syscalls": 1, "read_faults": 65, "mmap_faults": 4096, "read_rss_MB": 1.08, "mmap_rss_MB": 64.06, "checksum_ok": true}, {"file_MB": 64, "test": "hot-region", "read_ms": 1.69, "mmap_ms": 0.58, "speedup": 2.91, "winner": "mmap", "read_syscalls": 50, "mmap_syscalls": 1, "read_faults": 65, "mmap_faults": 205, "read_rss_MB": 1.08, "mmap_rss_MB": 3.27, "checksum_ok": true}, {"file_MB": 64, "test": "sparse 1%", "read_ms": 0.38, "mmap_ms": 2.15, "speedup": 0.18, "winner": "read", "read_syscalls": 326, "mmap_syscalls": 1, "read_faults": 0, "mmap_faults": 161, "read_rss_MB": 0.06, "mmap_rss_MB": 2.58, "checksum_ok": true}, {"file_MB": 64, "test": "sparse 10%", "read_ms": 3.18, "mmap_ms": 2.61, "speedup": 1.22, "winner": "mmap", "read_syscalls": 3276, "mmap_syscalls": 1, "read_faults": 35, "mmap_faults": 1462, "read_rss_MB": 0.61, "mmap_rss_MB": 22.91, "checksum_ok": true}, {"file_MB": 64, "test": "sparse 50%", "read_ms": 14.52, "mmap_ms": 10.27, "speedup": 1.41, "winner": "mmap", "read_syscalls": 16384, "mmap_syscalls": 1, "read_faults": 34, "mmap_faults": 3896, "read_rss_MB": 0.59, "mmap_rss_MB": 60.94, "checksum_ok": true}], "notes": ["sequential: mmap is on average 1.42x the speed of read() (range 1.14x - 1.67x).", "hot-region: mmap is on average 2.35x the speed of read() (range 1.56x - 2.91x).", "sparse: mmap is on average 1.00x the speed of read() (range 0.09x - 1.74x).", "Biggest win for mmap: hot-region on 64 MB (2.91x faster).", "read() was faster in: sparse 1% @ 1 MB, sparse 10% @ 1 MB, sparse 1% @ 16 MB, sparse 1% @ 64 MB - mapping a file has a fixed setup cost that small reads do not pay.", "System calls: read() needed up to 16,384 calls (sparse 50% @ 64 MB); mmap needed 1 (the map itself).", "Memory trade-off: mmap pages count in RSS (64.1 MB for sequential @ 64 MB) while read() only keeps its 1 MiB buffer (1.1 MB).", "All checksums match: both methods processed exactly the same data."], "layout": {"file_MB": 64, "file_bytes": 67108864, "steps": [{"label": "Before mmap()", "touched_MB": 0.0, "rss_growth_MB": 0.0, "vsz_growth_MB": 0.0}, {"label": "After mmap()", "touched_MB": 0.0, "rss_growth_MB": 0.0, "vsz_growth_MB": 64.0}, {"label": "Touched 1%", "touched_MB": 0.64, "rss_growth_MB": 0.64, "vsz_growth_MB": 64.0}, {"label": "Touched 10%", "touched_MB": 6.4, "rss_growth_MB": 6.41, "vsz_growth_MB": 64.0}, {"label": "Touched 50%", "touched_MB": 32.0, "rss_growth_MB": 33.52, "vsz_growth_MB": 65.0}, {"label": "Touched 100%", "touched_MB": 64.0, "rss_growth_MB": 65.52, "vsz_growth_MB": 65.0}], "regions": [{"kind": "stack", "label": "Stack", "start": 6072156160, "end": 6088933376, "size": 16777216, "resident": 180224, "regions": 1}, {"kind": "mapped", "label": "Memory-mapped file (dataset_64MB.bin)", "start": 4473749504, "end": 4540858368, "size": 67108864, "resident": 6717440, "regions": 1}, {"kind": "heap", "label": "Heap (dynamic allocation)", "start": 4385112064, "end": 52604960768, "size": 34357248, "resident": 9076736, "regions": 14}, {"kind": "libs", "label": "Shared libraries", "start": 4381278208, "end": 11000729600, "size": 304098507, "resident": 155838054, "regions": 367}, {"kind": "code", "label": "Code segment (Python executable)", "start": 4377952256, "end": 4377968640, "size": 16384, "resident": 16384, "regions": 1}], "snapshot_touched_percent": 10}};
+const $ = s => document.querySelector(s);
+const fmtN = v => v==null||v===""?"–":v>=1e6?(v/1e6).toFixed(1)+"M":v>=1e4?(v/1e3).toFixed(1)+"k":Math.round(v).toLocaleString();
+const fmtMs = v => v==null?"–":v>=1000?(v/1000).toFixed(2)+" s":v>=10?v.toFixed(1)+" ms":v.toFixed(2)+" ms";
+const fmtMB = v => v==null?"n/a":v>=1024?(v/1024).toFixed(2)+" GB":v>=10?v.toFixed(0)+" MB":v>=1?v.toFixed(1)+" MB":v>0?Math.round(v*1024)+" KB":"0 MB";
+const fmtSize = mb => mb>=1024?(mb/1024)+" GB":mb+" MB";
+const label = r => r.pattern==="sparse"?`sparse ${r.density_percent}%`:r.pattern;
+const sizes = D.meta.sizes;
+const get = (size, lbl, m) => D.rows.find(r=>r.file_MB===size&&label(r)===lbl&&r.method===m);
+const cases = [...new Set(D.rows.map(label))];
+const CASE_INFO = {"sequential":"whole file, in order","hot-region":"5% region × 10 passes","sparse 1%":"random 4 KiB blocks","sparse 10%":"random 4 KiB blocks","sparse 50%":"random 4 KiB blocks"};
+
+/* theme toggle */
+(function(){const root=document.documentElement;let t=null;try{t=localStorage.getItem("theme")}catch(e){}
+ if(t)root.dataset.theme=t;
+ $("#theme").onclick=()=>{const dark=root.dataset.theme?root.dataset.theme==="dark":matchMedia("(prefers-color-scheme: dark)").matches;
+  root.dataset.theme=dark?"light":"dark";try{localStorage.setItem("theme",root.dataset.theme)}catch(e){}}})();
+
+/* hero */
+$("#chips").innerHTML=[D.meta.system+" · "+D.meta.machine,"Python "+D.meta.python,D.meta.mode+" page cache","median of "+D.meta.repeat+" runs","files: "+sizes.map(fmtSize).join(" · ")].map(c=>`<span class="chip">${c}</span>`).join("");
+const big=Math.max(...sizes), T=D.table.filter(t=>t.file_MB===big);
+const best=D.table.reduce((a,b)=>b.speedup>a.speedup?b:a);
+const sysMax=D.table.reduce((a,b)=>b.read_syscalls>a.read_syscalls?b:a);
+const geo=Math.exp(T.reduce((s,t)=>s+Math.log(t.speedup),0)/T.length);
+$("#stats").innerHTML=[
+ [best.speedup.toFixed(2)+"×",`best mmap speed-up · ${best.test} @ ${fmtSize(best.file_MB)}`],
+ [geo.toFixed(2)+"×",`average speed-up on the ${fmtSize(big)} file`],
+ [fmtN(sysMax.read_syscalls)+" → 1",`system calls, read() vs mmap() · ${sysMax.test}`],
+ [D.table.every(t=>t.checksum_ok)?"100%":"✗","checksums identical · same work done"]
+].map(([v,k])=>`<div class="stat"><div class="v">${v}</div><div class="k">${k}</div></div>`).join("");
+
+/* 01 benchmark */
+const METRICS={
+ time:{label:"Time",get:r=>r.elapsed_s*1000,fmt:fmtMs,better:"Lower is better."},
+ thr:{label:"Throughput",get:r=>r.throughput_MBps,fmt:v=>fmtN(v)+" MB/s",better:"Higher is better."},
+ sys:{label:"System calls",get:r=>r.syscalls,fmt:fmtN,better:"Lower is better · log scale.",log:true},
+ flt:{label:"Page faults",get:r=>r.minor_faults,fmt:fmtN,better:"Minor page faults during the test · log scale. mmap faults pages in on first touch.",log:true},
+ rss:{label:"RSS growth",get:r=>r.rss_growth_MB,fmt:fmtMB,better:"Resident memory added while the data was in use. mmap pages count in RSS; read() only holds its buffer."},
+ start:{label:"Startup",get:r=>r.startup_ms,fmt:fmtMs,better:"Time until the first byte was available."},
 };
-const ORDER = ["small","medium","large"];
-function fmtN(v){return v>=1e6?(v/1e6).toFixed(1)+"M":v>=1e4?(v/1e3).toFixed(0)+"k":Math.round(v).toLocaleString()}
-function fmtB(v){const u=["B","KiB","MiB","GiB"];let i=0;while(v>=1024&&i<3){v/=1024;i++}return v.toFixed(1)+" "+u[i]}
-function val(r,m){return m==="rss"?Math.max(0,r.peak_rss_bytes-r.rss_start_bytes):r[m]}
-function get(t,d,m){return R.find(r=>r.test===t&&r.dataset===d&&r.method===m)}
-const tests=[...new Set(R.map(r=>r.test))], dsets=ORDER.filter(d=>R.some(r=>r.dataset===d));
-const sizeOf=d=>fmtB(R.find(r=>r.dataset===d).file_bytes);
-
-document.getElementById("sub").textContent =
-  `${R[0].mode} page cache · datasets: ${dsets.map(d=>d+" ("+sizeOf(d)+")").join(", ")}`;
-
-// summary cards: speedup on the largest dataset of every test
-document.getElementById("cards").innerHTML = tests.map(t=>{
-  const d=[...dsets].reverse().find(d=>get(t,d,"read")&&get(t,d,"mmap"));
-  const s=get(t,d,"read").wall_s/get(t,d,"mmap").wall_s;
-  return `<div class="card"><div class="muted">${TESTS[t]} · ${d}</div>
-   <div class="big" style="color:var(${s>=1?"--good":"--bad"})">${s.toFixed(2)}×</div>
-   <div class="muted">mmap is ${s>=1?"faster":"slower"} than read()</div></div>`}).join("");
-
-let metric="wall_s";
-function tabs(){document.getElementById("tabs").innerHTML=Object.entries(METRICS).map(([k,m])=>
-  `<button class="${k===metric?"on":""}" onclick="metric='${k}';draw()">${m.label}</button>`).join("")}
-
-function bars(t){
-  const M=METRICS[metric], W=360,H=230,pl=10,pb=34,pt=22;
-  const rows=dsets.filter(d=>get(t,d,"read"));
-  const vals=rows.flatMap(d=>["read","mmap"].map(m=>val(get(t,d,m),metric)));
-  const tf=M.log?(v=>Math.log10(1+v)):(v=>v), max=Math.max(...vals.map(tf),1e-12);
-  const gw=(W-pl*2)/rows.length, bw=Math.min(46,gw/3);
-  let s=`<svg viewBox="0 0 ${W} ${H}"><line x1="${pl}" x2="${W-pl}" y1="${H-pb}" y2="${H-pb}" stroke="var(--line)"/>`;
-  rows.forEach((d,i)=>{
-    const cx=pl+gw*i+gw/2;
-    ["read","mmap"].forEach((m,j)=>{
-      const r=get(t,d,m), v=val(r,metric), h=(H-pb-pt)*tf(v)/max, x=cx+(j?2:-bw-2), y=H-pb-h;
-      s+=`<rect x="${x}" y="${y}" width="${bw}" height="${Math.max(h,1)}" rx="3" fill="var(--${m})"><title>${m} ${d}: ${M.fmt(v,r)}</title></rect>`;
-      s+=`<text x="${x+bw/2}" y="${y-5}" text-anchor="middle">${M.fmt(v,r)}</text>`;
-    });
-    s+=`<text x="${cx}" y="${H-pb+16}" text-anchor="middle">${d} · ${sizeOf(d)}</text>`;
-  });
-  return s+"</svg>";
+let curSize=big, curMetric="time";
+function seg(el,items,cur,on){el.innerHTML=items.map(([k,l])=>`<button class="${k==cur?"on":""}" data-k="${k}">${l}</button>`).join("");
+ el.querySelectorAll("button").forEach(b=>b.onclick=()=>on(b.dataset.k))}
+function drawBench(){
+ seg($("#sizeSeg"),sizes.map(s=>[s,fmtSize(s)]),curSize,k=>{curSize=+k;drawBench()});
+ seg($("#metricSeg"),Object.entries(METRICS).map(([k,m])=>[k,m.label]),curMetric,k=>{curMetric=k;drawBench()});
+ const M=METRICS[curMetric], tf=M.log?(v=>Math.log10(1+(v||0))):(v=>v||0);
+ const vals=cases.flatMap(c=>["read","mmap"].map(m=>{const r=get(curSize,c,m);return r?tf(M.get(r)):0}));
+ const max=Math.max(...vals,1e-9);
+ $("#cases").innerHTML=cases.map(c=>{
+  const rr=get(curSize,c,"read"), mm=get(curSize,c,"mmap"); if(!rr||!mm)return "";
+  const sp=rr.elapsed_s/mm.elapsed_s, cls=sp>1.05?"win":sp<.95?"lose":"tie";
+  const bar=(r,m)=>`<div class="bar"><div class="t" style="width:${Math.max(.6,tf(M.get(r))/max*78)}%;background:var(--${m})"></div><span class="lbl">${M.fmt(M.get(r))}</span></div>`;
+  return `<div class="case"><div class="name">${c}<small>${CASE_INFO[c]||""}</small></div>
+   <div class="bars">${bar(rr,"read")}${bar(mm,"mmap")}</div>
+   <div class="pill ${cls}" title="read() time ÷ mmap() time">${sp.toFixed(2)}×</div></div>`}).join("");
+ $("#metricNote").textContent=M.better+" Pill = mmap speed-up (green: mmap faster, orange: read() faster).";
 }
-function draw(){
-  tabs();
-  document.getElementById("charts").innerHTML=tests.map(t=>
-    `<div class="card"><h2>${TESTS[t]}</h2><p class="muted">${METRICS[metric].label} — ${METRICS[metric].better} is better${METRICS[metric].log?" (log scale)":""}</p>${bars(t)}</div>`).join("");
-}
-draw();
+drawBench();
 
-// hot region pass times
+/* 02 hot region */
 (function(){
-  const d=[...dsets].reverse().find(d=>get("hot",d,"read"));
-  if(!d){document.getElementById("hotcard").remove();return}
-  const a=get("hot",d,"read").pass_times, b=get("hot",d,"mmap").pass_times;
-  const W=720,H=220,pl=56,pb=28,pt=12, max=Math.max(...a,...b), n=a.length;
-  const X=i=>pl+(W-pl-36)*i/(n-1||1), Y=v=>H-pb-(H-pb-pt)*v/max;
-  let s=`<svg viewBox="0 0 ${W} ${H}">`;
-  for(let k=0;k<=4;k++){const v=max*k/4;s+=`<line x1="${pl}" x2="${W-36}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${pl-6}" y="${Y(v)+4}" text-anchor="end">${(v*1000).toFixed(0)} ms</text>`}
-  [["read",a],["mmap",b]].forEach(([m,p])=>{
-    s+=`<polyline fill="none" stroke="var(--${m})" stroke-width="2.5" points="${p.map((v,i)=>X(i)+","+Y(v)).join(" ")}"/>`;
-    p.forEach((v,i)=>s+=`<circle cx="${X(i)}" cy="${Y(v)}" r="4" fill="var(--${m})"><title>${m} pass ${i+1}: ${(v*1000).toFixed(1)} ms</title></circle>`);
-  });
-  a.forEach((_,i)=>s+=`<text x="${X(i)}" y="${H-8}" text-anchor="middle">pass ${i+1}</text>`);
-  document.getElementById("hot").innerHTML=s+`</svg><p class="muted">${d} dataset, region = ${fmtB(get("hot",d,"read").region_bytes)}</p>`;
+ const rr=get(big,"hot-region","read"), mm=get(big,"hot-region","mmap");
+ if(!rr||!rr.pass_times_ms){$("#hot").remove();return}
+ const a=rr.pass_times_ms,b=mm.pass_times_ms,n=a.length,W=560,H=260,pl=52,pr=14,pt=14,pb=30,max=Math.max(...a,...b)*1.1;
+ const X=i=>pl+(W-pl-pr)*i/(n-1),Y=v=>H-pb-(H-pb-pt)*v/max;
+ let s=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Time per pass">`;
+ for(let k=0;k<=4;k++){const v=max*k/4;s+=`<line x1="${pl}" x2="${W-pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${pl-8}" y="${Y(v)+4}" text-anchor="end">${fmtMs(v)}</text>`}
+ [["read",a],["mmap",b]].forEach(([m,p])=>{
+  s+=`<path d="M${X(0)},${H-pb} ${p.map((v,i)=>`L${X(i)},${Y(v)}`).join(" ")} L${X(n-1)},${H-pb}Z" fill="var(--${m})" opacity=".08"/>`;
+  s+=`<polyline fill="none" stroke="var(--${m})" stroke-width="2.5" stroke-linejoin="round" points="${p.map((v,i)=>X(i)+","+Y(v)).join(" ")}"/>`;
+  p.forEach((v,i)=>s+=`<circle cx="${X(i)}" cy="${Y(v)}" r="${i?3.5:5}" fill="var(--card)" stroke="var(--${m})" stroke-width="2"><title>${m} pass ${i+1}: ${fmtMs(v)}</title></circle>`)});
+ a.forEach((_,i)=>s+=`<text x="${X(i)}" y="${H-10}" text-anchor="middle">${i?i+1:"1 · cold"}</text>`);
+ $("#hotChart").innerHTML=s+"</svg>";
+ $("#hotNote").textContent=`${fmtSize(big)} file · region ${fmtMB(rr.file_MB*0.05)} · time per pass`;
+ const rows=sizes.map(sz=>{const r=get(sz,"hot-region","read"),m=get(sz,"hot-region","mmap");return {sz,r,m}}).filter(x=>x.r);
+ const mx=Math.max(...rows.flatMap(x=>[x.r.hot_cold_pass_ms,x.m.hot_cold_pass_ms,x.r.hot_warm_pass_ms,x.m.hot_warm_pass_ms]));
+ const b2=(v,m,soft)=>`<div class="bar"><div class="t" style="width:${Math.max(.6,v/mx*70)}%;background:var(--${m});${soft?"opacity:.45":""}"></div><span class="lbl">${fmtMs(v)}</span></div>`;
+ $("#hotBars").innerHTML=`<div class="legend" style="margin-bottom:8px"><span><i class="sw" style="background:var(--fg);opacity:.45"></i>cold pass 1</span><span><i class="sw" style="background:var(--fg)"></i>warm pass avg</span></div>`+
+  rows.map(x=>`<div class="case" style="grid-template-columns:90px 1fr"><div class="name">${fmtSize(x.sz)}<small>${(x.r.hot_warm_pass_ms/x.m.hot_warm_pass_ms).toFixed(1)}× warm speed-up</small></div>
+  <div class="bars">${b2(x.r.hot_cold_pass_ms,"read",1)}${b2(x.r.hot_warm_pass_ms,"read")}${b2(x.m.hot_cold_pass_ms,"mmap",1)}${b2(x.m.hot_warm_pass_ms,"mmap")}</div></div>`).join("");
 })();
 
-// table
-const cols=[["test",r=>r.test],["dataset",r=>r.dataset],["method",r=>r.method],
- ["time",r=>METRICS.wall_s.fmt(r.wall_s)],["throughput",r=>METRICS.throughput.fmt(r.throughput,r)],
- ["minor flt",r=>fmtN(r.minor_faults)],["major flt",r=>fmtN(r.major_faults)],
- ["syscalls",r=>fmtN(r.syscalls)],["user CPU",r=>(r.cpu_user_s*1000).toFixed(0)+" ms"],
- ["kernel CPU",r=>(r.cpu_sys_s*1000).toFixed(0)+" ms"],["peak RSS extra",r=>fmtB(val(r,"rss"))],["checksum",r=>r.checksum]];
-document.getElementById("tbl").innerHTML="<tr>"+cols.map(c=>`<th>${c[0]}</th>`).join("")+"</tr>"+
-  R.map(r=>"<tr>"+cols.map(c=>`<td>${c[1](r)}</td>`).join("")+"</tr>").join("");
-</script></body></html>
+/* 03 lazy loading */
+(function(){
+ const L=D.layout, st=L.steps; if(!st||!st.length){$("#lazy").remove();return}
+ const W=760,H=290,pl=64,pr=14,pt=22,pb=44,n=st.length,max=Math.max(...st.flatMap(s=>[s.vsz_growth_MB||0,s.rss_growth_MB||0]))*1.12||1;
+ const gw=(W-pl-pr)/n,bw=Math.min(40,gw/3.2),Y=v=>H-pb-(H-pb-pt)*v/max;
+ let s=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="VSZ vs RSS">`;
+ for(let k=0;k<=4;k++){const v=max*k/4;s+=`<line x1="${pl}" x2="${W-pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${pl-8}" y="${Y(v)+4}" text-anchor="end">${fmtMB(v)}</text>`}
+ st.forEach((p,i)=>{const cx=pl+gw*i+gw/2;
+  [["vsz_growth_MB",-bw-2,"var(--mmap-soft)","var(--mmap)"],["rss_growth_MB",2,"var(--mmap)","none"]].forEach(([k,dx,f,str])=>{
+   const v=p[k]||0,y=Y(v);s+=`<rect x="${cx+dx}" y="${y}" width="${bw}" height="${Math.max(1,H-pb-y)}" rx="4" fill="${f}" stroke="${str}"><title>${p.label}: ${k.split("_")[0].toUpperCase()} +${fmtMB(v)}</title></rect>`;
+   s+=`<text x="${cx+dx+bw/2}" y="${y-6}" text-anchor="middle">${fmtMB(v)}</text>`});
+  s+=`<text x="${cx}" y="${H-24}" text-anchor="middle" style="font-weight:600;fill:var(--fg)">${p.label}</text><text x="${cx}" y="${H-9}" text-anchor="middle">${fmtMB(p.touched_MB)} touched</text>`});
+ $("#lazyChart").innerHTML=s+"</svg>";
+ $("#lazyNote").textContent=`${fmtSize(L.file_MB)} file mapped with mmap(). Growth measured from process start.`;
+})();
+
+/* 04 address space */
+(function(){
+ const L=D.layout, R=L.regions||[];
+ if(!R.length){$("#mem").innerHTML=`<p class="desc">Address-space layout is not available on this operating system.</p>`;$("#memSide").remove();return}
+ const hex=v=>"0x"+v.toString(16).padStart(12,"0");
+ let h=`<div class="addr">▲ High memory address</div>`;
+ R.forEach((g,i)=>{
+  const share=g.size?g.resident/g.size:0;
+  h+=`<div class="blk ${g.kind}"><div class="h"><span>${g.label}</span><span class="mono r">${fmtMB(g.size/1048576)}</span></div>
+   <div class="mono r">${hex(g.start)} – ${hex(g.end)}${g.regions>1?` · ${g.regions} regions`:""}</div>
+   <div class="s">resident ${g.resident==null?"n/a":fmtMB(g.resident/1048576)}</div>
+   ${g.kind==="mapped"&&g.resident!=null?`<div class="res"><i style="width:${(share*100).toFixed(1)}%"></i></div><div class="s"><b style="color:var(--mmap)">${(share*100).toFixed(1)}% resident</b> · ${(100-share*100).toFixed(1)}% reserved, not loaded</div>`:""}</div>`;
+  if(i<R.length-1)h+=`<div class="gap">⋮</div>`});
+ $("#mem").innerHTML=h+`<div class="addr">▼ Low memory address</div>`;
+ const m=R.find(g=>g.kind==="mapped");
+ $("#memSide").innerHTML=`<h3 style="margin:0 0 12px;font-size:17px">Reading the diagram</h3>
+  <div class="kv">
+   <b>Mapped file</b><span>${m?`${fmtMB(m.size/1048576)} of virtual addresses reserved for the file, only ${m.resident==null?"part":fmtMB(m.resident/1048576)} backed by physical frames.`:"–"}</span>
+   <b>Resident pages</b><span>Pages already loaded into the page cache and mapped into the process.</span>
+   <b>Non-resident</b><span>Valid addresses with no physical frame yet — touching one triggers a page fault.</span>
+   <b>VSZ vs RSS</b><span>VSZ counts the whole mapping; RSS counts only resident pages.</span>
+   <b>Source</b><span class="mono" style="font-size:12.5px">${D.meta.system.startsWith("Darwin")?"vmmap &lt;pid&gt;":D.meta.system.startsWith("Windows")?"VirtualQuery() + QueryWorkingSetEx()":"/proc/self/smaps"}</span>
+  </div>
+  <p class="note">On modern systems (e.g. macOS on Apple Silicon) the real order of regions can differ from the textbook picture — the addresses on the left are measured, not drawn.</p>`;
+})();
+
+/* 05 table + conclusions */
+$("#tbl").innerHTML=`<thead><tr><th>File</th><th>Test</th><th>read()</th><th>mmap()</th><th>Speed-up</th><th>Winner</th><th>Syscalls r / m</th><th>Faults r / m</th><th>RSS r / m</th><th>Check</th></tr></thead><tbody>`+
+ D.table.map(t=>`<tr><td>${fmtSize(t.file_MB)}</td><td>${t.test}</td><td class="mono">${fmtMs(t.read_ms)}</td><td class="mono">${fmtMs(t.mmap_ms)}</td>
+ <td class="mono"><b>${t.speedup.toFixed(2)}×</b></td><td><span class="badge ${t.winner}">${t.winner}</span></td>
+ <td class="mono">${fmtN(t.read_syscalls)} / ${fmtN(t.mmap_syscalls)}</td><td class="mono">${fmtN(t.read_faults)} / ${fmtN(t.mmap_faults)}</td>
+ <td class="mono">${fmtMB(t.read_rss_MB)} / ${fmtMB(t.mmap_rss_MB)}</td><td class="${t.checksum_ok?"ok":""}">${t.checksum_ok?"✓":"✗"}</td></tr>`).join("")+"</tbody>";
+$("#concl").innerHTML=D.notes.map(n=>`<div>${n}</div>`).join("");
+
+/* 06 method */
+$("#method-kv").innerHTML=[
+ ["Dataset","Fixed 1024-byte records (id, value, payload). 1 MB = 1,024 records, 1 GB = 1,048,576 records."],
+ ["read()","Unbuffered file, 1 MiB reusable buffer, readinto() — every call is a system call plus a kernel→user copy."],
+ ["mmap()","Read-only mapping of the whole file, accessed through a memoryview — no copies, pages faulted in on demand."],
+ ["Isolation","Every measurement runs in a new process, so page faults and RSS are not shared between runs."],
+ ["Correctness","Both methods compute the same checksum over the same records; any mismatch stops the experiment."],
+ ["Counters","Faults: getrusage() (macOS/Linux), GetProcessMemoryInfo() (Windows, total faults). RSS & VSZ: task_info() / /proc/self/statm / working set + VirtualQuery(). CPU: os.times()."],
+].map(([k,v])=>`<b>${k}</b><span>${v}</span>`).join("");
+$("#gen").textContent=D.meta.date;
+</script>
+</body></html>

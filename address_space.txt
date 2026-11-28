@@ -1,0 +1,35 @@
+HIGH MEMORY ADDRESS
++------------------------------------------------------------------------+
+| Stack                                                                  |
+| 0x000169edc000 - 0x00016aedc000                                        |
+| virtual 16.0 MB | resident 176 KB                                      |
++------------------------------------------------------------------------+
+| Memory-mapped file (dataset_64MB.bin)                                  |
+| 0x00010aa80000 - 0x00010ea80000                                        |
+| virtual 64.0 MB | resident 6.4 MB                                      |
+| resident [####........................................] 10.0%          |
+| (# = resident pages, . = non-resident: reserved, not loaded)           |
++------------------------------------------------------------------------+
+| Heap (dynamic allocation)  [14 regions]                                |
+| 0x0001055f8000 - 0x000c3f800000                                        |
+| virtual 32.8 MB | resident 8.7 MB                                      |
++------------------------------------------------------------------------+
+| Shared libraries  [367 regions]                                        |
+| 0x000105250000 - 0x00028fb1d000                                        |
+| virtual 290.0 MB | resident 148.6 MB                                   |
++------------------------------------------------------------------------+
+| Code segment (Python executable)                                       |
+| 0x000104f24000 - 0x000104f28000                                        |
+| virtual 16 KB | resident 16 KB                                         |
++------------------------------------------------------------------------+
+LOW MEMORY ADDRESS
+Snapshot taken after touching 10% of the 64 MB mapped file.
+
+Lazy loading (growth since process start):
+  step                 touched    VSZ growth    RSS growth
+  Before mmap()         0.0 MB        0.0 MB        0.0 MB
+  After mmap()          0.0 MB       64.0 MB        0.0 MB
+  Touched 1%            0.6 MB       64.0 MB        0.6 MB
+  Touched 10%           6.4 MB       64.0 MB        6.4 MB
+  Touched 50%          32.0 MB       65.0 MB       33.5 MB
+  Touched 100%         64.0 MB       65.0 MB       65.5 MB
