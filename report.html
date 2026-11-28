@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>mmap vs read()</title>
+<style>
+:root{--bg:#f7f7f5;--card:#fff;--fg:#1d1d1f;--muted:#6b6b70;--line:#e3e3e0;
+ --read:#d9822b;--mmap:#2b6fd9;--good:#1f8a4c;--bad:#c0392b}
+@media (prefers-color-scheme:dark){:root{--bg:#141416;--card:#1e1e21;--fg:#ececef;
+ --muted:#9a9aa2;--line:#33333a;--read:#f0a15a;--mmap:#6aa1ff;--good:#4cc27e;--bad:#ff6b5e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,system-ui,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:28px 16px 60px}
+h1{margin:0 0 4px;font-size:28px} h2{font-size:18px;margin:0 0 4px}
+.sub{color:var(--muted);margin:0 0 22px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:22px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.big{font-size:30px;font-weight:700} .muted{color:var(--muted);font-size:13px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
+.tabs button{border:1px solid var(--line);background:var(--card);color:var(--fg);
+ padding:6px 12px;border-radius:999px;cursor:pointer;font:inherit;font-size:13px}
+.tabs button.on{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;margin-bottom:22px}
+.legend{display:flex;gap:14px;font-size:13px;color:var(--muted);margin-bottom:10px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+svg{width:100%;height:auto;display:block} svg text{fill:var(--muted);font-size:11px}
+.wrap{overflow-x:auto} table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{text-align:right;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th:nth-child(-n+3),td:nth-child(-n+3){text-align:left}
+th{color:var(--muted);font-weight:600}
+</style></head><body><main>
+<h1>Memory-mapped files vs read()</h1>
+<p class="sub" id="sub"></p>
+<div class="cards" id="cards"></div>
+<div class="legend"><span><i class="dot" style="background:var(--read)"></i>read() + buffer copy</span>
+<span><i class="dot" style="background:var(--mmap)"></i>mmap() zero-copy</span></div>
+<div class="tabs" id="tabs"></div>
+<div class="grid" id="charts"></div>
+<div class="card" id="hotcard" style="margin-bottom:22px"><h2>Test 2: time per pass over the hot region</h2>
+<p class="muted">Pass 1 is the cold pass (page faults); later passes are served from RAM.</p>
+<div id="hot"></div></div>
+<div class="card"><h2>All measurements</h2><div class="wrap"><table id="tbl"></table></div></div>
+</main><script>
+const R = [{"checksum": 511536, "syscalls": 2, "test": "sequential", "method": "read", "dataset": "small", "file_bytes": 1048576, "wall_s": 0.00017620799997075665, "cpu_user_s": 3.900000000000084e-05, "cpu_sys_s": 0.00014000000000000037, "minor_faults": 58, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19021824, "peak_rss_bytes": 19841024, "mode": "warm", "all_wall_s": [0.00017620799997075665], "throughput": 5675.111233121988, "throughput_unit": "MiB/s"}, {"checksum": 511536, "syscalls": 1, "test": "sequential", "method": "mmap", "dataset": "small", "file_bytes": 1048576, "wall_s": 0.004136749999929634, "cpu_user_s": 4.799999999999943e-05, "cpu_sys_s": 6.799999999999948e-05, "minor_faults": 64, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19038208, "peak_rss_bytes": 19955712, "mode": "warm", "all_wall_s": [0.004136749999929634], "throughput": 241.73566205765636, "throughput_unit": "MiB/s"}, {"checksum": 130940256, "syscalls": 257, "test": "sequential", "method": "read", "dataset": "medium", "file_bytes": 268435456, "wall_s": 0.15216037499999402, "cpu_user_s": 0.002542000000000001, "cpu_sys_s": 0.030559000000000003, "minor_faults": 58, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19021824, "peak_rss_bytes": 19841024, "mode": "warm", "all_wall_s": [0.15216037499999402], "throughput": 1682.4353909485965, "throughput_unit": "MiB/s"}, {"checksum": 130940256, "syscalls": 1, "test": "sequential", "method": "mmap", "dataset": "medium", "file_bytes": 268435456, "wall_s": 0.015268708999997216, "cpu_user_s": 0.007603000000000002, "cpu_sys_s": 0.00766, "minor_faults": 16384, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19070976, "peak_rss_bytes": 287375360, "mode": "warm", "all_wall_s": [0.015268708999997216], "throughput": 16766.315999607214, "throughput_unit": "MiB/s"}, {"checksum": 523763600, "syscalls": 1025, "test": "sequential", "method": "read", "dataset": "large", "file_bytes": 1073741824, "wall_s": 0.5131832499999973, "cpu_user_s": 0.009991, "cpu_sys_s": 0.11400199999999999, "minor_faults": 58, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19054592, "peak_rss_bytes": 19873792, "mode": "warm", "all_wall_s": [0.5131832499999973], "throughput": 1995.3885868254768, "throughput_unit": "MiB/s"}, {"checksum": 523763600, "syscalls": 1, "test": "sequential", "method": "mmap", "dataset": "large", "file_bytes": 1073741824, "wall_s": 0.06616241599999739, "cpu_user_s": 0.03043, "cpu_sys_s": 0.031390999999999995, "minor_faults": 65536, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 18972672, "peak_rss_bytes": 1092583424, "mode": "warm", "all_wall_s": [0.06616241599999739], "throughput": 15477.064803680089, "throughput_unit": "MiB/s"}, {"checksum": 127535, "syscalls": 10, "pass_times": [1.137499998549174e-05, 5.08300001911266e-06, 3.6670001009042608e-06, 2.957999981845205e-06, 2.8750000637955964e-06], "region_bytes": 52224, "test": "hot", "method": "read", "dataset": "small", "file_bytes": 1048576, "wall_s": 0.00010008300000663439, "cpu_user_s": 3.8999999999999105e-05, "cpu_sys_s": 6.299999999999969e-05, "minor_faults": 58, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19005440, "peak_rss_bytes": 19824640, "mode": "warm", "all_wall_s": [0.00010008300000663439], "throughput": 2488.16919440357, "throughput_unit": "MiB/s"}, {"checksum": 127535, "syscalls": 1, "pass_times": [7.0830000140631455e-06, 1.9579999843699625e-06, 1.0840000186362886e-06, 7.910000476840651e-07, 7.499999128413037e-07], "region_bytes": 52224, "test": "hot", "method": "mmap", "dataset": "small", "file_bytes": 1048576, "wall_s": 4.787499995018152e-05, "cpu_user_s": 2.3999999999999716e-05, "cpu_sys_s": 2.8000000000000247e-05, "minor_faults": 4, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19005440, "peak_rss_bytes": 19005440, "mode": "warm", "all_wall_s": [4.787499995018152e-05], "throughput": 5201.533947971437, "throughput_unit": "MiB/s"}, {"checksum": 32739375, "syscalls": 70, "pass_times": [0.0011443340000596436, 0.0008465829999977359, 0.0007266250000839136, 0.0007086670000262529, 0.0006640420000394442], "region_bytes": 13421568, "test": "hot", "method": "read", "dataset": "medium", "file_bytes": 268435456, "wall_s": 0.0041986669999687365, "cpu_user_s": 0.0006260000000000016, "cpu_sys_s": 0.0035779999999999996, "minor_faults": 58, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19202048, "peak_rss_bytes": 20021248, "mode": "warm", "all_wall_s": [0.0041986669999687365], "throughput": 15242.700466118542, "throughput_unit": "MiB/s"}, {"checksum": 32739375, "syscalls": 1, "pass_times": [0.000748625000028369, 0.00012641699993309885, 0.00012004100005924556, 0.00013458400007948512, 0.00011479199997666001], "region_bytes": 13421568, "test": "hot", "method": "mmap", "dataset": "medium", "file_bytes": 268435456, "wall_s": 0.0013248750000229848, "cpu_user_s": 0.0009160000000000001, "cpu_sys_s": 0.0004109999999999999, "minor_faults": 820, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 18989056, "peak_rss_bytes": 32292864, "mode": "warm", "all_wall_s": [0.0013248750000229848], "throughput": 48305.70690547388, "throughput_unit": "MiB/s"}, {"checksum": 130937810, "syscalls": 265, "pass_times": [0.003959207999969294, 0.0034719579999773487, 0.0036452499999768406, 0.0036103749999938373, 0.004267707999929371], "region_bytes": 53686272, "test": "hot", "method": "read", "dataset": "large", "file_bytes": 1073741824, "wall_s": 0.019062290999954712, "cpu_user_s": 0.002481999999999998, "cpu_sys_s": 0.016485999999999997, "minor_faults": 58, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19005440, "peak_rss_bytes": 19824640, "mode": "warm", "all_wall_s": [0.019062290999954712], "throughput": 13429.450518335294, "throughput_unit": "MiB/s"}, {"checksum": 130937810, "syscalls": 1, "pass_times": [0.002966457999946215, 0.0008140410000123666, 0.0007083340000235694, 0.0006254999999555366, 0.0005842909999955737], "region_bytes": 53686272, "test": "hot", "method": "mmap", "dataset": "large", "file_bytes": 1073741824, "wall_s": 0.005998624999961066, "cpu_user_s": 0.004276000000000002, "cpu_sys_s": 0.0017239999999999998, "minor_faults": 3277, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19005440, "peak_rss_bytes": 72564736, "mode": "warm", "all_wall_s": [0.005998624999961066], "throughput": 42675.79549507787, "throughput_unit": "MiB/s"}, {"checksum": 50027672, "syscalls": 200000, "lookups": 100000, "test": "sparse", "method": "read", "dataset": "small", "file_bytes": 1048576, "wall_s": 0.0982189159999507, "cpu_user_s": 0.049782999999999994, "cpu_sys_s": 0.048390999999999997, "minor_faults": 245, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19021824, "peak_rss_bytes": 22904832, "mode": "warm", "all_wall_s": [0.0982189159999507], "throughput": 1018133.818541127, "throughput_unit": "lookups/s"}, {"checksum": 50027672, "syscalls": 1, "lookups": 100000, "test": "sparse", "method": "mmap", "dataset": "small", "file_bytes": 1048576, "wall_s": 0.02308416699997906, "cpu_user_s": 0.022722, "cpu_sys_s": 0.00036500000000000074, "minor_faults": 310, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19005440, "peak_rss_bytes": 23953408, "mode": "warm", "all_wall_s": [0.02308416699997906], "throughput": 4331973.512411806, "throughput_unit": "lookups/s"}, {"checksum": 50186246, "syscalls": 200000, "lookups": 100000, "test": "sparse", "method": "read", "dataset": "medium", "file_bytes": 268435456, "wall_s": 0.10695175000000745, "cpu_user_s": 0.048468, "cpu_sys_s": 0.058456, "minor_faults": 246, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19038208, "peak_rss_bytes": 22937600, "mode": "warm", "all_wall_s": [0.10695175000000745], "throughput": 935001.0635636447, "throughput_unit": "lookups/s"}, {"checksum": 50186246, "syscalls": 1, "lookups": 100000, "test": "sparse", "method": "mmap", "dataset": "medium", "file_bytes": 268435456, "wall_s": 0.04540250000002288, "cpu_user_s": 0.03321, "cpu_sys_s": 0.008758, "minor_faults": 16589, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19054592, "peak_rss_bytes": 290717696, "mode": "warm", "all_wall_s": [0.04540250000002288], "throughput": 2202521.887560148, "throughput_unit": "lookups/s"}, {"checksum": 49972857, "syscalls": 200000, "lookups": 100000, "test": "sparse", "method": "read", "dataset": "large", "file_bytes": 1073741824, "wall_s": 0.11184529199999815, "cpu_user_s": 0.048445, "cpu_sys_s": 0.063279, "minor_faults": 246, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19021824, "peak_rss_bytes": 22921216, "mode": "warm", "all_wall_s": [0.11184529199999815], "throughput": 894092.1715328138, "throughput_unit": "lookups/s"}, {"checksum": 49972857, "syscalls": 1, "lookups": 100000, "test": "sparse", "method": "mmap", "dataset": "large", "file_bytes": 1073741824, "wall_s": 0.07104141700006039, "cpu_user_s": 0.037899, "cpu_sys_s": 0.029870999999999998, "minor_faults": 51564, "major_faults": 0, "block_inputs": 0, "rss_start_bytes": 19070976, "peak_rss_bytes": 863764480, "mode": "warm", "all_wall_s": [0.07104141700006039], "throughput": 1407629.580360355, "throughput_unit": "lookups/s"}];
+const TESTS = {sequential:"Test 1: sequential scan", hot:"Test 2: repeated hot region", sparse:"Test 3: sparse random lookups"};
+const METRICS = {
+  wall_s:{label:"Time", fmt:v=>v<1?(v*1000).toFixed(1)+" ms":v.toFixed(2)+" s", better:"lower"},
+  throughput:{label:"Throughput", fmt:(v,r)=>fmtN(v)+" "+r.throughput_unit, better:"higher"},
+  minor_faults:{label:"Minor page faults", fmt:v=>fmtN(v), better:"lower"},
+  major_faults:{label:"Major page faults", fmt:v=>fmtN(v), better:"lower"},
+  syscalls:{label:"System calls", fmt:v=>fmtN(v), better:"lower", log:true},
+  rss:{label:"Peak RSS (extra)", fmt:v=>fmtB(v), better:"lower"},
+  cpu_sys_s:{label:"Kernel CPU time", fmt:v=>(v*1000).toFixed(1)+" ms", better:"lower"},
+};
+const ORDER = ["small","medium","large"];
+function fmtN(v){return v>=1e6?(v/1e6).toFixed(1)+"M":v>=1e4?(v/1e3).toFixed(0)+"k":Math.round(v).toLocaleString()}
+function fmtB(v){const u=["B","KiB","MiB","GiB"];let i=0;while(v>=1024&&i<3){v/=1024;i++}return v.toFixed(1)+" "+u[i]}
+function val(r,m){return m==="rss"?Math.max(0,r.peak_rss_bytes-r.rss_start_bytes):r[m]}
+function get(t,d,m){return R.find(r=>r.test===t&&r.dataset===d&&r.method===m)}
+const tests=[...new Set(R.map(r=>r.test))], dsets=ORDER.filter(d=>R.some(r=>r.dataset===d));
+const sizeOf=d=>fmtB(R.find(r=>r.dataset===d).file_bytes);
+
+document.getElementById("sub").textContent =
+  `${R[0].mode} page cache · datasets: ${dsets.map(d=>d+" ("+sizeOf(d)+")").join(", ")}`;
+
+// summary cards: speedup on the largest dataset of every test
+document.getElementById("cards").innerHTML = tests.map(t=>{
+  const d=[...dsets].reverse().find(d=>get(t,d,"read")&&get(t,d,"mmap"));
+  const s=get(t,d,"read").wall_s/get(t,d,"mmap").wall_s;
+  return `<div class="card"><div class="muted">${TESTS[t]} · ${d}</div>
+   <div class="big" style="color:var(${s>=1?"--good":"--bad"})">${s.toFixed(2)}×</div>
+   <div class="muted">mmap is ${s>=1?"faster":"slower"} than read()</div></div>`}).join("");
+
+let metric="wall_s";
+function tabs(){document.getElementById("tabs").innerHTML=Object.entries(METRICS).map(([k,m])=>
+  `<button class="${k===metric?"on":""}" onclick="metric='${k}';draw()">${m.label}</button>`).join("")}
+
+function bars(t){
+  const M=METRICS[metric], W=360,H=230,pl=10,pb=34,pt=22;
+  const rows=dsets.filter(d=>get(t,d,"read"));
+  const vals=rows.flatMap(d=>["read","mmap"].map(m=>val(get(t,d,m),metric)));
+  const tf=M.log?(v=>Math.log10(1+v)):(v=>v), max=Math.max(...vals.map(tf),1e-12);
+  const gw=(W-pl*2)/rows.length, bw=Math.min(46,gw/3);
+  let s=`<svg viewBox="0 0 ${W} ${H}"><line x1="${pl}" x2="${W-pl}" y1="${H-pb}" y2="${H-pb}" stroke="var(--line)"/>`;
+  rows.forEach((d,i)=>{
+    const cx=pl+gw*i+gw/2;
+    ["read","mmap"].forEach((m,j)=>{
+      const r=get(t,d,m), v=val(r,metric), h=(H-pb-pt)*tf(v)/max, x=cx+(j?2:-bw-2), y=H-pb-h;
+      s+=`<rect x="${x}" y="${y}" width="${bw}" height="${Math.max(h,1)}" rx="3" fill="var(--${m})"><title>${m} ${d}: ${M.fmt(v,r)}</title></rect>`;
+      s+=`<text x="${x+bw/2}" y="${y-5}" text-anchor="middle">${M.fmt(v,r)}</text>`;
+    });
+    s+=`<text x="${cx}" y="${H-pb+16}" text-anchor="middle">${d} · ${sizeOf(d)}</text>`;
+  });
+  return s+"</svg>";
+}
+function draw(){
+  tabs();
+  document.getElementById("charts").innerHTML=tests.map(t=>
+    `<div class="card"><h2>${TESTS[t]}</h2><p class="muted">${METRICS[metric].label} — ${METRICS[metric].better} is better${METRICS[metric].log?" (log scale)":""}</p>${bars(t)}</div>`).join("");
+}
+draw();
+
+// hot region pass times
+(function(){
+  const d=[...dsets].reverse().find(d=>get("hot",d,"read"));
+  if(!d){document.getElementById("hotcard").remove();return}
+  const a=get("hot",d,"read").pass_times, b=get("hot",d,"mmap").pass_times;
+  const W=720,H=220,pl=56,pb=28,pt=12, max=Math.max(...a,...b), n=a.length;
+  const X=i=>pl+(W-pl-36)*i/(n-1||1), Y=v=>H-pb-(H-pb-pt)*v/max;
+  let s=`<svg viewBox="0 0 ${W} ${H}">`;
+  for(let k=0;k<=4;k++){const v=max*k/4;s+=`<line x1="${pl}" x2="${W-36}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${pl-6}" y="${Y(v)+4}" text-anchor="end">${(v*1000).toFixed(0)} ms</text>`}
+  [["read",a],["mmap",b]].forEach(([m,p])=>{
+    s+=`<polyline fill="none" stroke="var(--${m})" stroke-width="2.5" points="${p.map((v,i)=>X(i)+","+Y(v)).join(" ")}"/>`;
+    p.forEach((v,i)=>s+=`<circle cx="${X(i)}" cy="${Y(v)}" r="4" fill="var(--${m})"><title>${m} pass ${i+1}: ${(v*1000).toFixed(1)} ms</title></circle>`);
+  });
+  a.forEach((_,i)=>s+=`<text x="${X(i)}" y="${H-8}" text-anchor="middle">pass ${i+1}</text>`);
+  document.getElementById("hot").innerHTML=s+`</svg><p class="muted">${d} dataset, region = ${fmtB(get("hot",d,"read").region_bytes)}</p>`;
+})();
+
+// table
+const cols=[["test",r=>r.test],["dataset",r=>r.dataset],["method",r=>r.method],
+ ["time",r=>METRICS.wall_s.fmt(r.wall_s)],["throughput",r=>METRICS.throughput.fmt(r.throughput,r)],
+ ["minor flt",r=>fmtN(r.minor_faults)],["major flt",r=>fmtN(r.major_faults)],
+ ["syscalls",r=>fmtN(r.syscalls)],["user CPU",r=>(r.cpu_user_s*1000).toFixed(0)+" ms"],
+ ["kernel CPU",r=>(r.cpu_sys_s*1000).toFixed(0)+" ms"],["peak RSS extra",r=>fmtB(val(r,"rss"))],["checksum",r=>r.checksum]];
+document.getElementById("tbl").innerHTML="<tr>"+cols.map(c=>`<th>${c[0]}</th>`).join("")+"</tr>"+
+  R.map(r=>"<tr>"+cols.map(c=>`<td>${c[1](r)}</td>`).join("")+"</tr>").join("");
+</script></body></html>
